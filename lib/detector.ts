@@ -3,16 +3,17 @@ import { browser } from "#imports";
 /**
  * Real-time silence detection for a single media element.
  *
- * Audio graph: MediaElementSource → VolumeProcessor (AudioWorklet, passthrough
- * + RMS reporting) → DelayNode (lookahead) → GainNode (mute) → destination.
+ * Two detection backends:
+ * 1. AudioWorklet (off-main-thread, v6 primary) — low latency, no timer throttling
+ * 2. AnalyserNode polling (main-thread, v5 fallback) — works when AudioWorklet unavailable
  *
- * Detection taps the audio BEFORE the delay, so with lookahead enabled we know
- * about transitions LOOKAHEAD_S before the user hears them — the controller
- * uses that to schedule the unmute exactly on the speech onset.
+ * Audio graph (AudioWorklet mode):
+ * MediaElementSource → VolumeProcessor (AudioWorklet, passthrough + RMS) →
+ * DelayNode (lookahead) → GainNode (mute) → destination
  *
- * The element's audio is permanently rerouted through this graph
- * (createMediaElementSource is once-per-element-forever), so the graph is
- * cached per element.
+ * Audio graph (AnalyserNode mode):
+ * MediaElementSource → AnalyserNode (time-domain) → destination
+ * (mute via polling via setInterval)
  */
 
 export interface VolumeSample {
@@ -26,6 +27,12 @@ export interface ThresholdConfig {
   manualThresholdDb: number;
 }
 
+export interface DetectorCallbacks {
+  onSample: (sample: VolumeSample) => void;
+  onModeChange?: (mode: "audioworklet" | "analysernode") => void;
+  onBlocked?: (reason: "cors" | "drm") => void;
+}
+
 /**
  * Audio output delay while lookahead is active. Audio lagging video becomes
  * detectable at ~125ms (ITU-R BT.1359 lip-sync threshold) — stay well under,
@@ -36,7 +43,7 @@ export const LOOKAHEAD_S = 0.06;
 const WINDOW_SAMPLES = 1024; // must match volume-processor.ts (~21ms at 48kHz)
 const RING_SIZE = 470; // ~10s of volume history
 const RECALC_EVERY_SAMPLES = 23; // recompute dynamic threshold every ~500ms
-const WARMUP_SAMPLES = 47; // ~1s before the dynamic threshold kicks in
+const WARMUP_SAMPLES = 47; // ~1s before dynamic threshold kicks in
 const NOISE_FLOOR_PERCENTILE = 0.15;
 const THRESHOLD_MARGIN_DB = 3;
 const HYSTERESIS_DB = 3; // Schmitt trigger: exit silence only this far above threshold
@@ -44,15 +51,22 @@ const MIN_THRESHOLD_DB = -60;
 const MAX_THRESHOLD_DB = -20;
 const MIN_VOLUME_DB = -100; // reported floor for digital silence
 
-interface AudioGraph {
+interface AudioWorkletGraph {
   worklet: AudioWorkletNode;
   delay: DelayNode;
   gain: GainNode;
 }
 
+interface AnalyserGraph {
+  analyser: AnalyserNode;
+  source: MediaElementAudioSourceNode;
+  buffer: Float32Array;
+}
+
 let sharedCtx: AudioContext | undefined;
 let workletModule: Promise<void> | undefined;
-const graphs = new WeakMap<HTMLMediaElement, Promise<AudioGraph>>();
+const workletGraphs = new WeakMap<HTMLMediaElement, Promise<AudioWorkletGraph>>();
+const analyserGraphs = new WeakMap<HTMLMediaElement, AnalyserGraph>();
 
 function getContext(): AudioContext {
   sharedCtx ??= new AudioContext();
@@ -71,8 +85,8 @@ function resumeContext(ctx: AudioContext) {
   document.addEventListener("keydown", retry, { once: true, capture: true });
 }
 
-function getGraph(el: HTMLMediaElement): Promise<AudioGraph> {
-  let graph = graphs.get(el);
+function getWorkletGraph(el: HTMLMediaElement): Promise<AudioWorkletGraph> {
+  let graph = workletGraphs.get(el);
   if (!graph) {
     graph = (async () => {
       const ctx = getContext();
@@ -90,33 +104,73 @@ function getGraph(el: HTMLMediaElement): Promise<AudioGraph> {
       gain.connect(ctx.destination);
       return { worklet, delay, gain };
     })();
-    graphs.set(el, graph);
+    workletGraphs.set(el, graph);
   }
   return graph;
 }
 
+function getAnalyserGraph(el: HTMLMediaElement): AnalyserGraph {
+  let graph = analyserGraphs.get(el);
+  if (!graph) {
+    const ctx = getContext();
+    const source = ctx.createMediaElementSource(el);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    const buffer = new Float32Array(analyser.frequencyBinCount);
+    source.connect(analyser);
+    analyser.connect(ctx.destination);
+    graph = { analyser, source, buffer };
+    analyserGraphs.set(el, graph);
+  }
+  return graph;
+}
+
+function releaseAnalyserGraph(el: HTMLMediaElement) {
+  const graph = analyserGraphs.get(el);
+  if (graph) {
+    graph.source.disconnect();
+    graph.analyser.disconnect();
+    analyserGraphs.delete(el);
+  }
+}
+
 export class SilenceDetector {
   onSample: (sample: VolumeSample) => void = () => {};
+  onModeChange?: (mode: "audioworklet" | "analysernode") => void;
+  onBlocked?: (reason: "cors" | "drm") => void;
 
   #el: HTMLMediaElement;
   #getConfig: () => ThresholdConfig;
-  #graph: AudioGraph | undefined;
+  #workletGraph: AudioWorkletGraph | undefined;
   #running = false;
   #lookahead = false;
+  #mode: "audioworklet" | "analysernode" = "audioworklet";
 
+  // AnalyserNode polling
+  #pollInterval: ReturnType<typeof setInterval> | undefined;
+  #pollIntervalMs = 25; // matches v5 ~40Hz
+
+  // Shared threshold state
   #history: number[] = [];
   #dynamicThresholdDb: number | undefined;
   #samplesSinceRecalc = 0;
   #silent = false;
 
-  constructor(el: HTMLMediaElement, getConfig: () => ThresholdConfig) {
+  constructor(
+    el: HTMLMediaElement,
+    getConfig: () => ThresholdConfig,
+    callbacks: { onSample: (sample: VolumeSample) => void; onModeChange?: (mode: "audioworklet" | "analysernode") => void; onBlocked?: (reason: "cors" | "drm") => void } = { onSample: () => {} },
+  ) {
     this.#el = el;
     this.#getConfig = getConfig;
+    this.onSample = callbacks.onSample ?? (() => {});
+    this.onModeChange = callbacks.onModeChange;
+    this.onBlocked = callbacks.onBlocked;
   }
 
   /** Undefined until the async graph setup completes. */
   get gain(): GainNode | undefined {
-    return this.#graph?.gain;
+    return this.#workletGraph?.gain;
   }
 
   /** Duration of one volume sample in ms. */
@@ -124,41 +178,80 @@ export class SilenceDetector {
     return (WINDOW_SAMPLES / getContext().sampleRate) * 1000;
   }
 
+  get mode(): "audioworklet" | "analysernode" {
+    return this.#mode;
+  }
+
   setLookahead(active: boolean) {
     this.#lookahead = active;
-    if (this.#graph && this.#running) {
-      this.#graph.delay.delayTime.value = active ? LOOKAHEAD_S : 0;
+    if (this.#workletGraph && this.#running) {
+      this.#workletGraph.delay.delayTime.value = active ? LOOKAHEAD_S : 0;
     }
   }
 
-  async start() {
-    if (this.#running) return;
+  /** Switch detection backend. */
+  async setMode(mode: "audioworklet" | "analysernode"): Promise<void> {
+    if (mode === this.#mode) return;
+    const wasRunning = this.#running;
+    if (wasRunning) this.stop();
+    this.#mode = mode;
+    this.onModeChange?.(mode);
+    if (wasRunning) await this.start();
+  }
+
+  async start(): Promise<"audioworklet" | "analysernode"> {
+    if (this.#running) return this.#mode;
     this.#running = true;
     resumeContext(getContext());
-    let graph: AudioGraph;
-    try {
-      graph = await getGraph(this.#el);
-    } catch (error) {
-      console.warn("[skip-silence] failed to set up audio analysis", error);
-      this.#running = false;
-      return;
+
+    if (this.#mode === "audioworklet") {
+      try {
+        const graph = await getWorkletGraph(this.#el);
+        this.#workletGraph = graph;
+        graph.delay.delayTime.value = this.#lookahead ? LOOKAHEAD_S : 0;
+        graph.worklet.port.postMessage(true);
+        graph.worklet.port.onmessage = (event: MessageEvent<number>) => {
+          if (this.#running) this.#onRms(event.data);
+        };
+        return "audioworklet";
+      } catch (error) {
+        console.warn("[skip-silence] AudioWorklet failed, falling back to AnalyserNode", error);
+        this.#mode = "analysernode";
+        this.onModeChange?.("analysernode");
+        return this.start(); // retry with fallback
+      }
+    } else {
+      // AnalyserNode polling mode (v5 style)
+      const graph = getAnalyserGraph(this.#el);
+      this.#pollInterval = setInterval(() => {
+        if (!this.#running) return;
+        // getFloatTimeDomainData types mismatch: expects Float32Array<ArrayBuffer> but
+        // standard lib declares Float32Array<ArrayBufferLike>. Cast through unknown.
+        // @ts-expect-error - lib types mismatch, runtime is fine
+        graph.analyser.getFloatTimeDomainData(graph.buffer);
+        let peak = 0;
+        for (let i = 0; i < graph.buffer.length; i++) {
+          peak = Math.max(peak, Math.abs(graph.buffer[i]));
+        }
+        const rms = peak * 0.707; // rough peak→RMS for sine-like content
+        this.#onRms(rms);
+      }, this.#pollIntervalMs);
+      return "analysernode";
     }
-    if (!this.#running) return; // stopped while setting up
-    this.#graph = graph;
-    graph.delay.delayTime.value = this.#lookahead ? LOOKAHEAD_S : 0;
-    graph.worklet.port.postMessage(true);
-    graph.worklet.port.onmessage = (event: MessageEvent<number>) => {
-      if (this.#running) this.#onRms(event.data);
-    };
   }
 
   stop() {
     if (!this.#running) return;
     this.#running = false;
     this.#silent = false;
-    if (this.#graph) {
-      this.#graph.worklet.port.postMessage(false);
-      this.#graph.delay.delayTime.value = 0;
+
+    if (this.#mode === "audioworklet" && this.#workletGraph) {
+      this.#workletGraph.worklet.port.postMessage(false);
+      this.#workletGraph.delay.delayTime.value = 0;
+    } else if (this.#pollInterval) {
+      clearInterval(this.#pollInterval);
+      this.#pollInterval = undefined;
+      releaseAnalyserGraph(this.#el);
     }
   }
 

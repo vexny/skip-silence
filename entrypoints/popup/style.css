@@ -1,22 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.21 0.006 285.885);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.006 285.885);
-  --primary: oklch(0.768 0.233 130.85);
-  --primary-foreground: oklch(0.274 0.072 132.109);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.768 0.233 130.85);
+  /* Kanagawa Dragon - OKLCH colors */
+  --background: oklch(0.09 0.005 285.885);      /* #181616 */
+  --foreground: oklch(0.82 0.015 285.885);      /* #c5c9c5 */
+  --card: oklch(0.12 0.005 285.885);            /* #1f1f28 */
+  --card-foreground: oklch(0.82 0.015 285.885); /* #c5c9c5 */
+  --primary: oklch(0.55 0.15 130.85);           /* #8a9a7b - k-dragon-green */
+  --primary-foreground: oklch(0.09 0.005 285.885);
+  --secondary: oklch(0.16 0.005 285.885);       /* #2a2a37 */
+  --secondary-foreground: oklch(0.82 0.015 285.885);
+  --muted: oklch(0.16 0.005 285.885);           /* #2a2a37 */
+  --muted-foreground: oklch(0.55 0.01 285.885); /* #7a7a86 */
+  --accent: oklch(0.65 0.12 85);                /* #c4b28a - k-dragon-yellow */
+  --accent-foreground: oklch(0.09 0.005 285.885);
+  --destructive: oklch(0.55 0.2 27.325);        /* #c4746e - k-dragon-red */
+  --destructive-foreground: oklch(0.82 0.015 285.885);
+  --border: oklch(0.2 0.005 285.885);           /* #33333a */
+  --input: oklch(0.2 0.005 285.885);            /* #33333a */
+  --ring: oklch(0.55 0.15 130.85);              /* #8a9a7b - k-dragon-green */
   --radius: 0.625rem;
 }
 
@@ -34,6 +36,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

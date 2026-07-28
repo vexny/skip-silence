@@ -7,7 +7,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: "Skip Silence",
     description: "Skip silent parts in videos and podcasts automatically.",
-    permissions: ["storage", "activeTab"],
+    permissions: ["storage", "activeTab", "tabCapture"],
     commands: {
       "toggle-enabled": {
         suggested_key: { default: "Ctrl+Shift+S" },

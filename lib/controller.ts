@@ -2,20 +2,23 @@ import { LOOKAHEAD_S, SilenceDetector, type VolumeSample } from "./detector";
 import { timeSavedMs, type Settings } from "./settings";
 import { createRateSetter } from "./speed";
 
-// Silence must hold this long before we speed up — short enough to catch real
-// pauses, long enough that brief dips don't cause rapid skip/unskip flapping.
+export type { VolumeSample };
+
 const HOLD_MS = 500;
-const RAMP_MS = 200; // linear speed ramp into silence
-const MUTE_TIME_CONSTANT = 0.015; // fast fade-out avoids clicks
-const UNMUTE_TIME_CONSTANT = 0.04; // fade-in without lookahead
-const SCHEDULED_UNMUTE_TIME_CONSTANT = 0.02; // sharper is fine when timed precisely
-/**
- * With lookahead, start unmuting this early (in heard time) so the fade
- * completes before the speech onset and quiet lead-ins (breaths, soft first
- * syllables) make it through — a real margin-before, from the delay buffer.
- */
+const RAMP_MS = 200;
+const MUTE_TIME_CONSTANT = 0.015;
+const UNMUTE_TIME_CONSTANT = 0.04;
+const SCHEDULED_UNMUTE_TIME_CONSTANT = 0.02;
 const UNMUTE_LEAD_S = 0.04;
-const FLUSH_EVERY_MS = 5000; // persist time saved every ~5s
+const FLUSH_EVERY_MS = 5000;
+
+export type DetectionMode = "audioworklet" | "analysernode" | "tab-capture";
+
+export interface MediaControllerCallbacks {
+  onModeChange?: (mode: DetectionMode) => void;
+  onBlocked?: (reason: "cors" | "drm") => void;
+  onSample?: (sample: VolumeSample) => void;
+}
 
 /**
  * Per-element playback policy: watches the detector's sample stream and
@@ -24,6 +27,7 @@ const FLUSH_EVERY_MS = 5000; // persist time saved every ~5s
  * on the AudioContext clock to land exactly when speech reaches the ears.
  */
 export class MediaController {
+  mode: DetectionMode = "audioworklet";
   lastSample: VolumeSample | undefined;
 
   #detector: SilenceDetector;
@@ -35,18 +39,36 @@ export class MediaController {
   #sinceFlushMs = 0;
   #pendingSavedMs = 0;
 
-  constructor(el: HTMLMediaElement, getSettings: () => Settings) {
+  constructor(
+    el: HTMLMediaElement,
+    getSettings: () => Settings,
+    callbacks: MediaControllerCallbacks = {},
+  ) {
     this.#getSettings = getSettings;
     this.#setRate = createRateSetter(el);
-    this.#detector = new SilenceDetector(el, getSettings);
-    this.#detector.onSample = (sample) => this.#onSample(sample);
+    this.#detector = new SilenceDetector(el, () => ({
+      dynamicThreshold: this.#getSettings().dynamicThreshold,
+      manualThresholdDb: this.#getSettings().manualThresholdDb,
+    }), {
+      onSample: (sample) => {
+        this.lastSample = sample;
+        callbacks.onSample?.(sample);
+        this.#onSample(sample);
+      },
+      onModeChange: (mode) => {
+        this.mode = mode;
+        callbacks.onModeChange?.(mode);
+      },
+      onBlocked: callbacks.onBlocked,
+    });
   }
 
-  start() {
+  async start(): Promise<DetectionMode> {
     const cfg = this.#getSettings();
     this.#setRate(cfg.playbackSpeed);
     this.#detector.setLookahead(cfg.lookahead && cfg.muteSilence);
-    this.#detector.start();
+    const mode = await this.#detector.start();
+    return mode;
   }
 
   /** Stop detection and restore normal playback. */
@@ -72,8 +94,19 @@ export class MediaController {
     }
   }
 
+  /** Switch detection backend (fallback chain). */
+  async setMode(mode: DetectionMode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    if (mode === "tab-capture") {
+      // tab-capture is handled externally via background script
+      this.#detector.stop();
+    } else {
+      await this.#detector.setMode(mode);
+    }
+  }
+
   #onSample(sample: VolumeSample) {
-    this.lastSample = sample;
     const cfg = this.#getSettings();
     const windowMs = this.#detector.windowMs;
     this.#sinceFlushMs += windowMs;
@@ -120,8 +153,6 @@ export class MediaController {
     const now = gain.context.currentTime;
     gain.gain.cancelScheduledValues(now);
     if (cfg.lookahead && cfg.muteSilence) {
-      // The onset is still LOOKAHEAD_S away from the ears — schedule the
-      // unmute to finish right on it instead of fading over the first word.
       gain.gain.setTargetAtTime(
         1,
         now + LOOKAHEAD_S - UNMUTE_LEAD_S,

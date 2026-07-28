@@ -52,10 +52,10 @@ function SettingRow({
   return (
     <div className="flex items-center justify-between gap-4 px-3.5 py-3">
       <div>
-        <Label htmlFor={id} className="text-[13px] font-medium">
+        <Label htmlFor={id} className="text-[13px] font-medium text-foreground">
           {label}
         </Label>
-        <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
           {description}
         </p>
       </div>
@@ -81,20 +81,17 @@ export default function App() {
     browser.tabs
       .query({ active: true, currentWindow: true })
       .then(([tab]) => {
-        // activeTab (granted by opening the popup) exposes the URL
         if (tab?.url?.startsWith("http")) setHost(new URL(tab.url).hostname);
       })
       .catch(() => {});
     return timeSavedMs.watch((value) => setSaved(value ?? 0));
   }, []);
 
-  if (!global) return <div className="h-96 w-[340px]" />;
+  if (!global) return <div className="h-96 w-[340px] bg-background" />;
 
   const override = host ? sites[host] : undefined;
   const cfg = override ? withDefaults(override) : global;
 
-  // Sliders update local state while dragging and persist on commit,
-  // to stay under chrome.storage.sync write quotas.
   const stage = (patch: Partial<Settings>) => {
     const next = { ...cfg, ...patch };
     if (override && host) setSites({ ...sites, [host]: next });
@@ -126,17 +123,17 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-[340px] bg-zinc-50">
+    <div className="relative w-[340px] bg-background">
       {showIntro && <IntroModal onDismiss={dismissIntro} />}
       <header className="flex items-center justify-between px-4 pb-3 pt-4">
         <div className="flex items-center gap-2.5">
           <img src={logo} className="size-8" />
           <div>
-            <h1 className="text-sm font-semibold leading-none">Skip Silence</h1>
+            <h1 className="text-sm font-semibold leading-none text-foreground">Skip Silence</h1>
             <p
               className={cn(
                 "mt-1 text-[11px] leading-none",
-                cfg.enabled ? "text-zinc-400" : "font-medium text-lime-600",
+                cfg.enabled ? "text-muted-foreground" : "font-medium text-accent",
               )}
             >
               {cfg.enabled
@@ -149,7 +146,7 @@ export default function App() {
           {!cfg.enabled && (
             <span
               aria-hidden
-              className="absolute inset-0 animate-ping rounded-full bg-lime-400/60"
+              className="absolute inset-0 animate-ping rounded-full bg-accent/60"
             />
           )}
           <Switch
@@ -192,7 +189,7 @@ export default function App() {
             />
           </div>
 
-          <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <div className="divide-y divide-border rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
             <SettingRow
               id="mute-silence"
               label="Mute silence"
@@ -217,13 +214,13 @@ export default function App() {
             {!cfg.dynamicThreshold && (
               <div className="space-y-2.5 px-3.5 py-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-zinc-400">
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
                     <VolumeX className="size-3.5" strokeWidth={2} />
                     <span className="text-[11px] font-medium tracking-wide">
                       Silence below
                     </span>
                   </div>
-                  <span className="text-xs font-medium tabular-nums text-zinc-500">
+                  <span className="text-xs font-medium tabular-nums text-foreground">
                     {cfg.manualThresholdDb} dB
                   </span>
                 </div>
@@ -244,7 +241,7 @@ export default function App() {
           </div>
 
           {host && (
-            <div className="rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <div className="rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
               <SettingRow
                 id="site-custom"
                 label="Custom for this site"
@@ -258,11 +255,11 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex flex-col items-center justify-center gap-3 pt-0.5 text-[11px] font-medium text-zinc-400">
+        <div className="flex flex-col items-center justify-center gap-3 pt-0.5 text-[11px] font-medium text-muted-foreground">
           {saved >= 1000 && (
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 text-accent">
               <Zap
-                className="size-3 text-lime-500"
+                className="size-3"
                 fill="currentColor"
                 strokeWidth={0}
               />
@@ -273,7 +270,7 @@ export default function App() {
             href="https://silence.vantezzen.io/"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1 transition-colors hover:text-lime-600"
+            className="flex items-center gap-1 transition-colors hover:text-accent"
           >
             <AppWindow className="size-3" />
             Remove silence from a file? Try the web app
@@ -282,7 +279,7 @@ export default function App() {
             href="https://www.buymeacoffee.com/vantezzen"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1 transition-colors hover:text-lime-600"
+            className="flex items-center gap-1 transition-colors hover:text-accent"
           >
             <Coffee className="size-3" />
             Buy me a coffee

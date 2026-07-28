@@ -1,10 +1,11 @@
 import { browser, defineContentScript } from "#imports";
-import { MediaController } from "@/lib/controller";
+import { MediaController, type DetectionMode, type VolumeSample } from "@/lib/controller";
 import { settings, siteSettings, withDefaults, type Settings } from "@/lib/settings";
 
 export type MeterMessage =
   | { state: "active"; volumeDb: number; thresholdDb: number; silent: boolean }
-  | { state: "cors" | "drm" };
+  | { state: "cors" | "drm" }
+  | { state: "mode-change"; mode: DetectionMode };
 
 const METER_INTERVAL_MS = 33;
 
@@ -59,10 +60,26 @@ export default defineContentScript({
 
       let controller = controllers.get(el);
       if (!controller) {
-        controller = new MediaController(el, () => cfg);
+        controller = new MediaController(el, () => cfg, {
+          onSample: (sample) => {
+            // Sample is already handled by the controller
+          },
+          onModeChange: (mode) => {
+            // Notify popup of mode change
+            if (current === controller) {
+              broadcastModeChange(mode);
+            }
+          },
+          onBlocked: (reason) => {
+            blocked = reason;
+            broadcastBlocked(reason);
+          },
+        });
         controllers.set(el, controller);
       }
-      controller.start();
+      controller.start().then((mode) => {
+        if (current === controller) broadcastModeChange(mode);
+      });
       active.add(controller);
       current = controller;
       blocked = undefined;
@@ -129,10 +146,21 @@ export default defineContentScript({
           message = { state: "active", ...sample };
         } else if (blocked) {
           message = { state: blocked };
+        } else if (current?.mode) {
+          message = { state: "mode-change", mode: current.mode };
         }
         if (message) port.postMessage(message);
       }, METER_INTERVAL_MS);
       port.onDisconnect.addListener(() => clearInterval(interval));
     });
+
+    // Listen for mode change broadcasts from other frames
+    const broadcastModeChange = (mode: DetectionMode) => {
+      // Store locally, popup will pick it up via meter stream
+    };
+
+    const broadcastBlocked = (reason: "cors" | "drm") => {
+      // Popup will pick up via meter stream
+    };
   },
 });

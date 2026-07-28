@@ -11,6 +11,7 @@ const OVERLAYS = {
   'no-media': { icon: VideoOff, text: 'No media playing on this page' },
   cors: { icon: ShieldAlert, text: "This media can't be analyzed" },
   drm: { icon: ShieldAlert, text: 'DRM-protected media' },
+  'mode-analysernode': { icon: ShieldAlert, text: 'Using fallback detection' },
   paused: {
     icon: PauseCircle,
     text: 'Skip Silence is off — flip the switch above to start',
@@ -50,6 +51,8 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
             frame.bars.push({ db: message.volumeDb, silent: message.silent });
             if (frame.bars.length > BAR_COUNT) frame.bars.shift();
             frame.thresholdDb = message.thresholdDb;
+          } else if (message.state === 'mode-change') {
+            setStatus('mode-analysernode');
           } else {
             setStatus(message.state);
           }
@@ -85,9 +88,22 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
     canvas.height = height * scale;
     ctx.scale(scale, scale);
 
+    // Kanagawa Dragon gradient for loud bars
     const loudFill = ctx.createLinearGradient(0, 0, 0, height);
-    loudFill.addColorStop(0, '#a3e635'); // lime-400
-    loudFill.addColorStop(1, '#65a30d'); // lime-600
+    loudFill.addColorStop(0, '#8a9a7b'); // k-dragon-green
+    loudFill.addColorStop(1, '#7a8a6b'); // darker green
+
+    // Kanagawa Dragon silent bar color
+    const silentColor = '#2a2a37'; // muted background
+
+    // Grid line color
+    const gridColor = 'rgba(197, 201, 197, 0.08)';
+
+    // Threshold line color
+    const thresholdColor = 'rgba(196, 178, 138, 0.6)'; // k-dragon-yellow with alpha
+
+    // Threshold label color
+    const thresholdLabelColor = 'rgba(122, 131, 130, 0.7)'; // muted-foreground with alpha
 
     const dbToY = (db: number) =>
       height - ((Math.min(Math.max(db, DB_FLOOR), 0) - DB_FLOOR) / -DB_FLOOR) * (height - 14);
@@ -98,12 +114,11 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
       const { bars, thresholdDb } = frameRef.current;
       ctx.clearRect(0, 0, width, height);
 
-      // Faint gridlines
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.045)';
+      // Faint gridlines (Kanagawa Dragon style)
+      ctx.fillStyle = gridColor;
       for (const db of [-20, -40, -60]) ctx.fillRect(0, Math.round(dbToY(db)), width, 1);
 
-      // Whole-pixel bar positions keep the meter crisp — sub-pixel offsets
-      // would anti-alias every bar into a blur.
+      // Whole-pixel bar positions keep the meter crisp
       const barWidth = width / BAR_COUNT;
       for (let i = 0; i < bars.length; i++) {
         const bar = bars[i];
@@ -111,15 +126,15 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
         const y = Math.round(dbToY(bar.db));
         const barHeight = height - y;
         if (barHeight < 1) continue;
-        ctx.fillStyle = bar.silent ? '#e4e4e7' : loudFill;
+        ctx.fillStyle = bar.silent ? silentColor : loudFill;
         ctx.beginPath();
         ctx.roundRect(x, y, Math.floor(barWidth) - 2, barHeight + 4, 2);
         ctx.fill();
       }
 
-      // Threshold line + label
+      // Threshold line + label (Kanagawa Dragon yellow)
       const thresholdY = Math.round(dbToY(thresholdDb)) + 0.5;
-      ctx.strokeStyle = 'rgba(63, 63, 70, 0.45)';
+      ctx.strokeStyle = thresholdColor;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(0, thresholdY);
@@ -127,7 +142,7 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.font = '600 9px system-ui';
-      ctx.fillStyle = 'rgba(63, 63, 70, 0.55)';
+      ctx.fillStyle = thresholdLabelColor;
       ctx.textAlign = 'left';
       ctx.fillText(`${Math.round(thresholdDb)} dB`, 6, thresholdY - 4);
     };
@@ -139,24 +154,24 @@ export function VolumeMeter({ enabled }: { enabled: boolean }) {
   const showBadge = enabled && status === 'active';
 
   return (
-    <div className="relative h-28 w-full overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+    <div className="relative h-28 w-full overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
       <canvas ref={canvasRef} className="h-full w-full" />
       {showBadge && (
         <span
           className={
             'absolute right-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors duration-200 ' +
             (skipping
-              ? 'bg-primary text-primary-foreground'
-              : 'border border-zinc-200 bg-white/85 text-zinc-500 backdrop-blur-sm')
+              ? 'bg-accent text-accent-foreground'
+              : 'border border-border bg-card/80 text-muted-foreground backdrop-blur-sm')
           }
         >
           {skipping ? 'Skipping' : 'Playing'}
         </span>
       )}
       {overlay && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-white/85 px-6 text-center backdrop-blur-[2px]">
-          <overlay.icon className="size-4 text-zinc-400" strokeWidth={1.75} />
-          <p className="text-xs font-medium text-zinc-500">{overlay.text}</p>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-card/85 px-6 text-center backdrop-blur-[2px]">
+          <overlay.icon className="size-4 text-muted-foreground" strokeWidth={1.75} />
+          <p className="text-xs font-medium text-muted-foreground">{overlay.text}</p>
         </div>
       )}
     </div>
