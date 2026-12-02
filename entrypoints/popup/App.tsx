@@ -182,7 +182,7 @@ export default function App() {
               label="Silence"
               value={cfg.silenceSpeed}
               min={1}
-              max={10}
+              max={16}
               step={0.5}
               onChange={(silenceSpeed) => stage({ silenceSpeed })}
               onCommit={(silenceSpeed) => commit({ silenceSpeed })}
